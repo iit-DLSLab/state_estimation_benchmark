@@ -10,6 +10,7 @@ Fixes:
 - Optional unwrap for Euler angles (kept, but commentable).
 """
 
+import argparse
 from pathlib import Path
 
 import numpy as np
@@ -25,7 +26,23 @@ from scipy.signal import savgol_filter
 # =======================
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
-DATASET_ROOT = REPO_ROOT / "data" / "anymalD_grandtour"
+
+# Usage: python3 data_process/scripts/plots.py [<sequence folder>] [--out <dir>]
+#   sequence folder: default data/anymalD_grandtour/CYN-1; figures go to <sequence>/plots
+_parser = argparse.ArgumentParser(description="GT vs MUSE / IEKF / IS plots of one sequence")
+_parser.add_argument("dataset", nargs="?", default=str(REPO_ROOT / "data" / "anymalD_grandtour" / "CYN-1"),
+                     help="sequence folder (with groundtruth.csv and the estimator outputs)")
+_parser.add_argument("--out", help="folder for the PDF figures (default: <dataset>/plots)")
+_parser.add_argument("--gt-vel", default="groundtruth_vel.csv",
+                     help="file of the ground-truth velocity. groundtruth_vel.csv is in the same world frame as the "
+                          "ground-truth positions; groundtruth.csv keeps the raw CPT7 axes (vx, vy swapped, vz flipped)")
+_parser.add_argument("--paper-runtime", action="store_true",
+                     help="runtime figure with the fixed averages of the paper instead of this sequence's runtime files")
+_parser.add_argument("--paper-alignment", action="store_true",
+                     help="use the fixed CYN-1 alignment of the paper (ALIGN) instead of aligning this sequence")
+ARGS = _parser.parse_args()
+DATASET_ROOT = Path(ARGS.dataset).resolve()
+OUT_DIR = Path(ARGS.out).resolve() if ARGS.out else DATASET_ROOT / "plots"
 
 
 def first_existing_path(*candidates):
@@ -52,7 +69,9 @@ IS_COLOR = "tab:red"
 # Umeyama alignment (est -> GT)
 # position: p_gt ≈ R_align @ p_est + t_align
 # orientation: R_wb_gt ≈ R_align * R_wb_est
-# these values can be derived from the evo tool: https://github.com/michaelgrupp/evo
+# By default computed for the plotted sequence from its TUM trajectories (as evo_ape -a,
+# no scale): it depends on the initial heading, i.e. on the sequence. The values below are
+# the CYN-1 alignment of the paper (--paper-alignment).
 # =======================
 ALIGN = {
     "muse": {
@@ -80,6 +99,26 @@ ALIGN = {
         "t": np.array([-0.71558956,  0.23444711, -0.44472576], dtype=float),
     },
 }
+
+
+TUM_NAMES = {"muse": "muse_traj_tum.csv", "iekf": "iekf_traj_tum.csv", "is": "is_traj_tum.csv"}
+
+
+def sequence_alignment(name):
+    """(R, t) of the Umeyama alignment est -> GT of this sequence's TUM trajectories (as evo_ape -a)."""
+    from evo.core import sync
+    from evo.tools import file_interface
+
+    tum = DATASET_ROOT / "tum"
+    gt_tum, est_tum = tum / "groundtruth_traj_tum.csv", tum / TUM_NAMES[name]
+    for f in (gt_tum, est_tum):
+        if not f.exists():
+            raise FileNotFoundError(f"{f} missing: run convert_to_tum.py in {DATASET_ROOT} first "
+                                    "(or --paper-alignment for the fixed CYN-1 alignment)")
+    gt, est = sync.associate_trajectories(file_interface.read_tum_trajectory_file(str(gt_tum)),
+                                          file_interface.read_tum_trajectory_file(str(est_tum)))
+    r, t, _ = est.align(gt, correct_scale=False)
+    return {"R": np.asarray(r, dtype=float), "t": np.asarray(t, dtype=float)}
 
 
 # =======================
@@ -241,9 +280,12 @@ def main():
     t_ik = iekf["t_abs"].to_numpy(float)
     t_ik = t_ik - t_ik[0]
 
-    # --- GT signals
+    # --- GT signals (velocity from --gt-vel: same rows and timestamps as groundtruth.csv)
     p_gt = gt[["x", "y", "z"]].to_numpy(float)
-    v_gt = gt[["vx", "vy", "vz"]].to_numpy(float)
+    gt_vel = pd.read_csv(DATASET_ROOT / ARGS.gt_vel)
+    if len(gt_vel) != len(gt) or not np.allclose(gt_vel["t"].to_numpy(float), gt["t"].to_numpy(float)):
+        raise ValueError(f"{ARGS.gt_vel} does not have the rows of groundtruth.csv")
+    v_gt = gt_vel[["vx", "vy", "vz"]].to_numpy(float)
     q_gt = gt[["qx", "qy", "qz", "qw"]].to_numpy(float)
 
     # --- Estimator signals
@@ -260,9 +302,11 @@ def main():
     q_ik = iekf[["qx", "qy", "qz", "qw"]].to_numpy(float)
 
     # --- Apply spatial alignment into GT frame
-    p_muse, v_muse, q_muse = apply_alignment(p_muse, v_muse, q_muse, ALIGN["muse"]["R"], ALIGN["muse"]["t"])
-    p_sm, v_sm, q_sm = apply_alignment(p_sm, v_sm, q_sm, ALIGN["is"]["R"], ALIGN["is"]["t"])
-    p_ik, v_ik, q_ik = apply_alignment(p_ik, v_ik, q_ik, ALIGN["iekf"]["R"], ALIGN["iekf"]["t"])
+    align = ALIGN if ARGS.paper_alignment else {k: sequence_alignment(k) for k in ("muse", "iekf", "is")}
+    print("Alignment:", "fixed CYN-1 (paper)" if ARGS.paper_alignment else f"Umeyama of {DATASET_ROOT / 'tum'}")
+    p_muse, v_muse, q_muse = apply_alignment(p_muse, v_muse, q_muse, align["muse"]["R"], align["muse"]["t"])
+    p_sm, v_sm, q_sm = apply_alignment(p_sm, v_sm, q_sm, align["is"]["R"], align["is"]["t"])
+    p_ik, v_ik, q_ik = apply_alignment(p_ik, v_ik, q_ik, align["iekf"]["R"], align["iekf"]["t"])
 
     # --- Estimate time shifts (using speed magnitude AFTER spatial alignment)
     s_gt = np.linalg.norm(v_gt, axis=1)
@@ -436,9 +480,9 @@ def main():
 
     # Trajectory error norm
     fig4, ax4 = plt.subplots(1, 1, figsize=(11, 4.5), sharex=True)
-    ax4.plot(t_common, e_muse_norm-e_muse_norm[0], label="MUSE", linewidth=2.0, color=MUSE_COLOR)
-    ax4.plot(t_common, e_ik_norm-e_ik_norm[0], label="IEKF", linewidth=2.0, color=IEKF_COLOR)
-    ax4.plot(t_common, e_sm_norm-e_sm_norm[0], linestyle=":", label="IS", linewidth=2.5, color=IS_COLOR)
+    ax4.plot(t_common, e_muse_norm, label="MUSE", linewidth=2.0, color=MUSE_COLOR)
+    ax4.plot(t_common, e_ik_norm, label="IEKF", linewidth=2.0, color=IEKF_COLOR)
+    ax4.plot(t_common, e_sm_norm, linestyle=":", label="IS", linewidth=2.5, color=IS_COLOR)
     ax4.set_ylabel(r"$||e_p||$ [m]", fontsize=30)
     ax4.set_xlabel("Time [s]", fontsize=30)
     ax4.set_title("Trajectory Error Norm", fontsize=30)
@@ -450,9 +494,9 @@ def main():
 
     # Linear velocity error norm
     fig5, ax5 = plt.subplots(1, 1, figsize=(11, 4.5), sharex=True)
-    ax5.plot(t_common, e_v_muse_norm- e_v_muse_norm[0], label="MUSE", linewidth=2.0, color=MUSE_COLOR)
-    ax5.plot(t_common, e_v_ik_norm- e_v_ik_norm[0], label="IEKF", linewidth=2.0, color=IEKF_COLOR)
-    ax5.plot(t_common, e_v_sm_norm- e_v_sm_norm[0], linestyle=":", label="IS", linewidth=2.5, color=IS_COLOR)
+    ax5.plot(t_common, e_v_muse_norm, label="MUSE", linewidth=2.0, color=MUSE_COLOR)
+    ax5.plot(t_common, e_v_ik_norm, label="IEKF", linewidth=2.0, color=IEKF_COLOR)
+    ax5.plot(t_common, e_v_sm_norm, linestyle=":", label="IS", linewidth=2.5, color=IS_COLOR)
     ax5.set_ylabel(r"$||e_v||$ [m/s]", fontsize=30)
     ax5.set_xlabel("Time [s]", fontsize=30)
     ax5.set_title("Linear Velocity Error Norm", fontsize=30)
@@ -476,36 +520,63 @@ def main():
     plt.legend()
     plt.tight_layout()
 
-    # Runtime boxplot
-    fig_runtime = plt.figure(figsize=(12, 3))
-    muse_runtime = 0.010  
-    iekf_runtime = 0.020  
-    is1_runtime = 0.110
-    is2_runtime = 0.201
-    is3_runtime = 0.301
-    is4_runtime = 0.428
-    is5_runtime = 0.583
-    data = [muse_runtime, iekf_runtime, is1_runtime, is2_runtime, is3_runtime, is4_runtime, is5_runtime]
-    labels = ["MUSE", "IEKF", "IS\n(WS:1)", "IS\n(WS:2)", "IS\n(WS:3)", "IS\n(WS:4)", "IS\n(WS:5)"]
-    plt.bar(labels, data, color=['#FFC107', '#4CAF50', "#E32756", '#E3274C', '#E32742', '#E32738', '#E3272E'])
+    # Runtime boxplot: per-step runtime of each estimator update, read from the runtime files the
+    # executables write in this sequence folder (muse/runtime.csv, iekf/runtime.csv,
+    # invariant_smoother/runtime_ws<N>.csv or runtime.csv). Box: 25-75 %, line: median,
+    # whiskers: 1-99 %, outliers not drawn; the label gives the number of steps.
+    fig_runtime = plt.figure(figsize=(12, 3.5))
+    if ARGS.paper_runtime:
+        # averages of the paper (CYN-1); MUSE included the writing of its output CSV files
+        data = [0.010, 0.020, 0.110, 0.201, 0.301, 0.428, 0.583]
+        labels = ["MUSE", "IEKF", "IS\n(WS:1)", "IS\n(WS:2)", "IS\n(WS:3)", "IS\n(WS:4)", "IS\n(WS:5)"]
+        plt.bar(labels, data, color=['#FFC107', '#4CAF50', "#E32756", '#E3274C', '#E32742', '#E32738', '#E3272E'])
+        plt.ylabel("Runtime\nper step\n(Avg) [ms]", fontsize=25)
+    else:
+        runs = [("MUSE", DATASET_ROOT / "muse" / "runtime.csv", '#FFC107'),
+                ("IEKF", DATASET_ROOT / "iekf" / "runtime.csv", '#4CAF50')]
+        ws_files = sorted((DATASET_ROOT / "invariant_smoother").glob("runtime_ws*.csv"),
+                          key=lambda f: int(f.stem.split("_ws")[1]))
+        runs += [(f"IS\n(WS:{f.stem.split('_ws')[1]})", f, '#E32742') for f in ws_files]
+        if not ws_files:
+            runs.append(("IS", DATASET_ROOT / "invariant_smoother" / "runtime.csv", '#E32742'))
+        data, labels, colors = [], [], []
+        for label, f, color in runs:
+            if not f.exists():
+                print(f"[runtime] not found, skipped: {f}")
+                continue
+            step_ms = pd.read_csv(f)["step_us"].to_numpy(float) / 1000.0
+            data.append(step_ms)
+            labels.append(label)
+            colors.append(color)
+            print(f"[runtime] {label.replace(chr(10), ' ')}: median {np.median(step_ms):.4f} ms, "
+                  f"p99 {np.percentile(step_ms, 99):.4f} ms, max {step_ms.max():.3f} ms (n={len(step_ms)}, {f.name})")
+        if data:
+            bp = plt.boxplot(data, whis=(1, 99), showfliers=False, patch_artist=True,
+                             medianprops=dict(color="k", linewidth=1.5))
+            for patch, color in zip(bp["boxes"], colors):
+                patch.set_facecolor(color)
+                patch.set_alpha(0.6)
+            plt.xticks(range(1, len(labels) + 1), labels)
+        plt.ylabel("Runtime\nper step [ms]", fontsize=25)
     plt.yscale('log')
-    plt.ylabel("Runtime\nper step\n(Avg) [ms]", fontsize=25)
-    plt.title("Runtime Comparison", fontsize=28)
+    plt.title(f"Runtime Comparison ({DATASET_ROOT.name})", fontsize=28)
     plt.xticks(fontsize=25)
     plt.yticks(fontsize=25)
     plt.grid(axis='y', which='both', alpha=0.3, linestyle='-', linewidth=0.5)
     plt.grid(axis='y', which='minor', alpha=0.15, linestyle=':', linewidth=0.5)
     plt.tight_layout()
-    
-   
+
+
     # Save plots as PDF
-    fig1.savefig("position.pdf", format="pdf", bbox_inches="tight")
-    fig2.savefig("velocity.pdf", format="pdf", bbox_inches="tight")
-    fig2_zoom.savefig("velocity_zoomed.pdf", format="pdf", bbox_inches="tight")
-    fig3.savefig("orientation.pdf", format="pdf", bbox_inches="tight")
-    fig4.savefig("trajectory_error_norm.pdf", format="pdf", bbox_inches="tight")
-    fig5.savefig("velocity_error_norm.pdf", format="pdf", bbox_inches="tight")
-    fig_runtime.savefig("runtime_comparison.pdf", format="pdf", bbox_inches="tight")
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"Saving figures to {OUT_DIR}")
+    fig1.savefig(OUT_DIR / "position.pdf", format="pdf", bbox_inches="tight")
+    fig2.savefig(OUT_DIR / "velocity.pdf", format="pdf", bbox_inches="tight")
+    fig2_zoom.savefig(OUT_DIR / "velocity_zoomed.pdf", format="pdf", bbox_inches="tight")
+    fig3.savefig(OUT_DIR / "orientation.pdf", format="pdf", bbox_inches="tight")
+    fig4.savefig(OUT_DIR / "trajectory_error_norm.pdf", format="pdf", bbox_inches="tight")
+    fig5.savefig(OUT_DIR / "velocity_error_norm.pdf", format="pdf", bbox_inches="tight")
+    fig_runtime.savefig(OUT_DIR / "runtime_comparison.pdf", format="pdf", bbox_inches="tight")
 
     plt.show()
 

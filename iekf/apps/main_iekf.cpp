@@ -331,6 +331,7 @@ int main(int argc, char** argv)
     std::size_t n = 0;
     std::size_t skipped = 0;
     double total_onestep_us = 0.0;
+    std::vector<double> step_t_abs, step_us;  // per-step runtime of Onestep(), written after the loop
     double min_onestep_us = std::numeric_limits<double>::infinity();
     double max_onestep_us = 0.0;
 
@@ -370,6 +371,8 @@ int main(int argc, char** argv)
             const double elapsed_us =
                 std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(end - start).count();
             total_onestep_us += elapsed_us;
+            step_t_abs.push_back(t_abs);
+            step_us.push_back(elapsed_us);
             min_onestep_us = std::min(min_onestep_us, elapsed_us);
             max_onestep_us = std::max(max_onestep_us, elapsed_us);
 
@@ -384,6 +387,15 @@ int main(int argc, char** argv)
     // --- Save
     std::filesystem::create_directories(out_dir);
     SaveFile::writeCSV(out_csv, state_history, t_abs_history);
+    const std::string out_rt_csv = out_dir + "/" + ("runtime.csv");
+    {
+        std::ofstream out_rt(out_rt_csv);
+        if (!out_rt.is_open()) { std::cerr << "Error: cannot open " << out_rt_csv << " for writing\n"; return 1; }
+        out_rt << "t_abs,step_us\n" << std::fixed;
+        for (std::size_t i = 0; i < step_us.size(); ++i)
+            out_rt << std::setprecision(9) << step_t_abs[i] << "," << std::setprecision(3) << step_us[i] << "\n";
+    }
+    std::cout << "Runtime: " << out_rt_csv << "\n";
 
     std::cout << "Done. Processed " << n << " samples (skipped " << skipped << ").\n";
     if (n > 0) {

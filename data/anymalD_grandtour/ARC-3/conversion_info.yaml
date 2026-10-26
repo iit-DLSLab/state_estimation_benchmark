@@ -1,0 +1,52 @@
+source_bag_dir: /home/ynistico-iit.local/dls_ws_home/grandtour_dataset/ARC-3
+timestamps: bag record time [s]
+topics:
+  imu:
+    bag: 2024-11-18-13-48-19_anymal_imu.bag
+    topic: /anymal/imu
+    msgtype: sensor_msgs/msg/Imu
+    messages: 291487
+    t_first: 1731934116.999976
+    t_last: 1731934845.7062912
+  state:
+    bag: 2024-11-18-13-48-19_anymal_state.bag
+    topic: /anymal/state_estimator/anymal_state
+    msgtype: anymal_msgs/msg/AnymalState
+    messages: 291573
+    t_first: 1731934116.9869478
+    t_last: 1731934845.974615
+  groundtruth:
+    bag: 2024-11-18-13-48-19_cpt7_ie_rt.bag
+    topic: /boxi/inertial_explorer/rt/odometry
+    msgtype: nav_msgs/msg/Odometry
+    messages: 145401
+    t_first: 1731934117.0
+    t_last: 1731934844.0
+  navsatfix:
+    bag: 2024-11-18-13-48-19_cpt7_ie_rt.bag
+    topic: /boxi/inertial_explorer/rt/navsatfix
+    msgtype: sensor_msgs/msg/NavSatFix
+    messages: 145401
+    t_first: 1731934117.0
+    t_last: 1731934844.0
+sensor_data:
+  rows: 291487
+  t_first: 1731934116.999976
+  t_last: 1731934845.7062912
+  dropped_leading_rows: 0
+  imu_rows_with_state_within_tol: 291482
+  sync: merge_asof nearest, tolerance 2 ms, forward fill
+  contact: anymal_state contact state != 0 (closed or slipping)
+  imu_rate_hz_median: 399.9908449361053
+  max_gap_s: 0.007539510726928711
+  contact_fraction:
+    LF: 0.6468796207034962
+    RF: 0.6710556559983807
+    LH: 0.6422001667312779
+    RH: 0.6316885487174385
+groundtruth:
+  rows: 145401
+  rate_hz_median: 199.99542246805265
+  note: odometry of /boxi/inertial_explorer/rt as recorded (CPT7 frame), angular velocity
+    dropped
+groundtruth_vel: groundtruth.csv with (vx, vy, vz) -> (vy, vx, -vz)

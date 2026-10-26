@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import argparse
 import csv
 import math
 from bisect import bisect_left
@@ -10,10 +11,13 @@ from typing import List, Tuple
 VelRec = Tuple[float, float, float, float]  # (t, vx, vy, vz)
 TIME_CANDIDATES = ("t_abs", "t", "time", "timestamp", "stamp")
 
-# Dataset location (relative to repo root)
-DATASET_DIR = "data/anymalD_grandtour"
+# Default sequence folder (relative to repo root)
+DATASET_DIR = "data/anymalD_grandtour/CYN-1"
 
-# Umeyama rotations (estimator frame -> groundtruth frame)
+# Rotations estimator frame -> groundtruth frame. By default they are computed for the
+# evaluated sequence with the Umeyama alignment of its TUM trajectories (as evo_ape -a,
+# no scale): they depend on the initial heading, i.e. on the sequence. The fixed matrices
+# below are the ones used for the CYN-1 results of the paper (--paper-rotations).
 ROT_MUSE = (
     (0.71744476, -0.69589424, -0.03168947),
     (0.69644101, 0.71754045, 0.01027768),
@@ -180,19 +184,49 @@ def evaluate(gt_path: Path, est_path: Path, label: str, R_est_to_gt) -> None:
     print("")
 
 
+def umeyama_rotation(gt_tum: Path, est_tum: Path):
+    """Rotation of the Umeyama alignment est -> gt of two TUM trajectories (as evo_ape -a)."""
+    from evo.core import sync
+    from evo.tools import file_interface
+
+    gt = file_interface.read_tum_trajectory_file(str(gt_tum))
+    est = file_interface.read_tum_trajectory_file(str(est_tum))
+    gt, est = sync.associate_trajectories(gt, est)
+    r, _, _ = est.align(gt, correct_scale=False)
+    return tuple(tuple(float(x) for x in row) for row in r)
+
+
 def main() -> None:
     # script path: <repo>/data_process/scripts/compute_vel_rmse.py
     repo_root = Path(__file__).resolve().parents[2]
-    dataset_dir = repo_root / DATASET_DIR
+    ap = argparse.ArgumentParser(description="Velocity RMSE of MUSE / IEKF / IS against the ground truth")
+    ap.add_argument("dataset", nargs="?", default=str(repo_root / DATASET_DIR), help="sequence folder")
+    ap.add_argument("--gt", default="groundtruth_vel.csv",
+                    help="ground-truth file in the sequence folder. groundtruth_vel.csv has the velocity in the "
+                         "estimators' axes (vy, vx, -vz of the CPT7 odometry); groundtruth.csv keeps the raw CPT7 "
+                         "axes and gives a frame mismatch of ~0.6 m/s on x and y")
+    ap.add_argument("--paper-rotations", action="store_true",
+                    help="use the fixed CYN-1 rotations of the paper instead of aligning this sequence")
+    args = ap.parse_args()
+    dataset_dir = Path(args.dataset).resolve()
 
-    gt_path = dataset_dir / "groundtruth.csv"
-    muse_path = dataset_dir / "muse/fused_state.csv"
-    iekf_path = dataset_dir / "iekf/fused_state.csv"
-    inv_smoother_path = dataset_dir / "invariant_smoother/fused_state.csv"
-
-    evaluate(gt_path, muse_path, "MUSE", ROT_MUSE)
-    evaluate(gt_path, iekf_path, "IEKF", ROT_IEKF)
-    evaluate(gt_path, inv_smoother_path, "INVARIANT_SMOOTHER", ROT_IS)
+    gt_path = dataset_dir / args.gt
+    runs = [("MUSE", "muse/fused_state.csv", "muse_traj_tum.csv", ROT_MUSE),
+            ("IEKF", "iekf/fused_state.csv", "iekf_traj_tum.csv", ROT_IEKF),
+            ("INVARIANT_SMOOTHER", "invariant_smoother/fused_state.csv", "is_traj_tum.csv", ROT_IS)]
+    for label, est, tum, rot_paper in runs:
+        if not (dataset_dir / est).exists():
+            print(f"{label}: [SKIP] not found: {dataset_dir / est}\n")
+            continue
+        if args.paper_rotations:
+            rot = rot_paper
+        else:
+            tum_dir = dataset_dir / "tum"
+            if not (tum_dir / tum).exists():
+                print(f"{label}: [SKIP] {tum_dir / tum} missing: run convert_to_tum.py in {dataset_dir} first\n")
+                continue
+            rot = umeyama_rotation(tum_dir / "groundtruth_traj_tum.csv", tum_dir / tum)
+        evaluate(gt_path, dataset_dir / est, label, rot)
 
 
 if __name__ == "__main__":

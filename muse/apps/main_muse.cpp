@@ -270,6 +270,7 @@ int main(int argc, char** argv)
     double total_step_us = 0.0;
     double min_step_us = std::numeric_limits<double>::infinity();
     double max_step_us = 0.0;
+    std::vector<double> step_t_abs, step_us;  // per-step runtime, written to muse/runtime.csv
 
     while (std::getline(in, line)) {
         if (line.empty()) continue;
@@ -350,13 +351,6 @@ int main(int argc, char** argv)
 
             const Eigen::Vector3d bg(xhat_estimated(4), xhat_estimated(5), xhat_estimated(6));
 
-            // write attitude CSV
-            out_att << t_rel << "," << t_abs << ","
-                    << quat_est.w() << "," << quat_est.x() << "," << quat_est.y() << "," << quat_est.z() << ","
-                    << bg.x() << "," << bg.y() << "," << bg.z() << ","
-                    << euler_degrees(0) << "," << euler_degrees(1) << "," << euler_degrees(2) << ","
-                    << omega_filt(0) << "," << omega_filt(1) << "," << omega_filt(2)
-                    << "\n";
 
             // =========================================================
             // 2) LEG ODOMETRY (using precomputed feet_kinematics.csv)
@@ -385,10 +379,6 @@ int main(int argc, char** argv)
             const Eigen::Matrix3d w_R_b = iit::commons::quatToRotMat(quat_est).transpose();
             const Eigen::Vector3d v_base_w = w_R_b * v_base_b;
 
-            out_lo << t_rel << "," << t_abs << ","
-                   << v_base_b.x() << "," << v_base_b.y() << "," << v_base_b.z() << ","
-                   << v_base_w.x() << "," << v_base_w.y() << "," << v_base_w.z()
-                   << "\n";
 
             // =========================================================
             // 3) SENSOR FUSION (KF)
@@ -404,14 +394,30 @@ int main(int argc, char** argv)
 
             const auto xhat = kf.getX(); // [px py pz vx vy vz]
 
+
+            auto end = std::chrono::high_resolution_clock::now();
+            const double elapsed_us = std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(end - start).count();
+            step_t_abs.push_back(t_abs);
+            step_us.push_back(elapsed_us);
+
+            // Outputs written after the timed region: the runtime covers the estimator only
+            // (attitude, leg odometry, sensor fusion), as for the IEKF and the smoother.
+            // write attitude CSV
+            out_att << t_rel << "," << t_abs << ","
+                    << quat_est.w() << "," << quat_est.x() << "," << quat_est.y() << "," << quat_est.z() << ","
+                    << bg.x() << "," << bg.y() << "," << bg.z() << ","
+                    << euler_degrees(0) << "," << euler_degrees(1) << "," << euler_degrees(2) << ","
+                    << omega_filt(0) << "," << omega_filt(1) << "," << omega_filt(2)
+                    << "\n";
+            out_lo << t_rel << "," << t_abs << ","
+                   << v_base_b.x() << "," << v_base_b.y() << "," << v_base_b.z() << ","
+                   << v_base_w.x() << "," << v_base_w.y() << "," << v_base_w.z()
+                   << "\n";
             out_fs << t_rel << "," << t_abs << ","
                    << xhat(0) << "," << xhat(1) << "," << xhat(2) << ","
                    << xhat(3) << "," << xhat(4) << "," << xhat(5) << ","
                    << quat_est.w() << "," << quat_est.x() << "," << quat_est.y() << "," << quat_est.z()
                    << "\n";
-
-            auto end = std::chrono::high_resolution_clock::now();
-            const double elapsed_us = std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(end - start).count();
 
             total_step_us += elapsed_us;
             min_step_us = std::min(min_step_us, elapsed_us);
@@ -424,6 +430,17 @@ int main(int argc, char** argv)
             continue;
         }
     }
+
+    // Per-step runtime of the estimator update (written once, after the loop)
+    const std::string out_rt_csv = dataset_root + "/muse/runtime.csv";
+    {
+        std::ofstream out_rt(out_rt_csv);
+        if (!out_rt.is_open()) { std::cerr << "Error: cannot open " << out_rt_csv << " for writing\n"; return 1; }
+        out_rt << "t_abs,step_us\n" << std::fixed;
+        for (std::size_t i = 0; i < step_us.size(); ++i)
+            out_rt << std::setprecision(9) << step_t_abs[i] << "," << std::setprecision(3) << step_us[i] << "\n";
+    }
+    std::cout << "  out runtime : " << out_rt_csv << "\n";
 
     if (count > 0) {
     const double avg_step_us = total_step_us / static_cast<double>(count);

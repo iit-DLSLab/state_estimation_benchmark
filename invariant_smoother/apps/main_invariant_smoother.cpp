@@ -230,20 +230,43 @@ static const std::string DEFAULT_DATASET_ROOT = "../../data/anymalD_grandtour";
 
 InvariantSmoother estimator_IS;
 
+// Usage: ./main_invariant_smoother [<dataset_root>] [<window_size>]
+//   window_size given : smoother window of that many propagation intervals, output
+//                       <dataset_root>/invariant_smoother/fused_state_ws<window_size>.csv
+//   window_size omitted: WINDOW_SIZE (Estimator_Parameters.hpp), output fused_state.csv
 int main(int argc, char** argv)
 {
     std::string dataset_root = DEFAULT_DATASET_ROOT;
     if (argc > 1) dataset_root = argv[1];
 
+    int window_size = WINDOW_SIZE;
+    std::string out_name = "fused_state.csv";
+    if (argc > 2) {
+        try {
+            std::size_t used = 0;
+            window_size = std::stoi(argv[2], &used);
+            if (used != std::string(argv[2]).size()) throw std::invalid_argument("trailing characters");
+        } catch (const std::exception&) {
+            std::cerr << "Error: window size must be an integer, got '" << argv[2] << "'\n";
+            return 1;
+        }
+        if (window_size < 1) {
+            std::cerr << "Error: window size must be >= 1, got " << window_size << "\n";
+            return 1;
+        }
+        out_name = "fused_state_ws" + std::to_string(window_size) + ".csv";
+    }
+
     const std::string sensor_csv = dataset_root + "/sensor_data.csv";
     const std::string feet_csv   = dataset_root + "/feet_kinematics.csv";
 
     const std::string out_dir    = dataset_root + "/invariant_smoother";
-    const std::string out_csv    = out_dir + "/fused_state.csv";
+    const std::string out_csv    = out_dir + "/" + out_name;
 
     std::cout << "Invariant Smoother (offline, using remapped inputs)\n"
               << "  Sensor: " << sensor_csv << "\n"
               << "  Feet  : " << feet_csv   << "\n"
+              << "  Window: " << window_size << "\n"
               << "  Out   : " << out_csv    << "\n";
 
     std::ifstream in(sensor_csv);
@@ -317,6 +340,7 @@ int main(int argc, char** argv)
     estimator_IS.cov_amplifier = cov_amplifier;
 
     estimator_IS.Retract_All_flag = false;
+    estimator_IS.window_size = window_size;  // before Initialize(), which allocates the window
     estimator_IS.Initialize(dt_init, cov, x0);
 
     double t_prev = -1.0;
@@ -337,6 +361,7 @@ int main(int argc, char** argv)
     std::size_t n = 0;
     std::size_t skipped = 0;
     double total_onestep_us = 0.0;
+    std::vector<double> step_t_abs, step_us;  // per-step runtime of Onestep(), written after the loop
     double min_onestep_us = std::numeric_limits<double>::infinity();
     double max_onestep_us = 0.0;
 
@@ -376,6 +401,8 @@ int main(int argc, char** argv)
             const double elapsed_us =
                 std::chrono::duration_cast<std::chrono::duration<double, std::micro>>(end - start).count();
             total_onestep_us += elapsed_us;
+            step_t_abs.push_back(t_abs);
+            step_us.push_back(elapsed_us);
             min_onestep_us = std::min(min_onestep_us, elapsed_us);
             max_onestep_us = std::max(max_onestep_us, elapsed_us);
 
@@ -390,6 +417,15 @@ int main(int argc, char** argv)
     // --- Save
     std::filesystem::create_directories(out_dir);
     SaveFile::writeCSV(out_csv, state_history, t_abs_history);
+    const std::string out_rt_csv = out_dir + "/" + (out_name == "fused_state.csv" ? std::string("runtime.csv") : "runtime_ws" + std::to_string(window_size) + ".csv");
+    {
+        std::ofstream out_rt(out_rt_csv);
+        if (!out_rt.is_open()) { std::cerr << "Error: cannot open " << out_rt_csv << " for writing\n"; return 1; }
+        out_rt << "t_abs,step_us\n" << std::fixed;
+        for (std::size_t i = 0; i < step_us.size(); ++i)
+            out_rt << std::setprecision(9) << step_t_abs[i] << "," << std::setprecision(3) << step_us[i] << "\n";
+    }
+    std::cout << "Runtime: " << out_rt_csv << "\n";
 
     std::cout << "Done. Processed " << n << " samples (skipped " << skipped << ").\n";
     if (n > 0) {

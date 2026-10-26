@@ -24,3 +24,14 @@ build.ninja
 # colcon workspace outputs
 ros2_ws/install/
 ros2_ws/log/
+
+# Python
+.venv/
+__pycache__/
+
+# Local rosbags and exported CSVs (kept on Drive)
+ros2_ws/rosbags/
+ros2_ws/rosbags_csv/
+
+# Generated analysis outputs
+results/

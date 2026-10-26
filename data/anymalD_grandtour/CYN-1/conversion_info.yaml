@@ -1,0 +1,57 @@
+# CYN-1 files copied from ~/dls_ws_home/state_estimation_benchmark/data/anymalD_grandtour (originals, unchanged).
+# Reproduced from the bags in ~/dls_ws_home/grandtour_dataset/14_grindelwald_canyon1 by
+# data_process/scripts/grandtour_bags_to_csv.py: groundtruth, groundtruth_vel, gt_navsatfix and feet_kinematics
+# identical; sensor_data identical except 4 of 208084 rows where an IMU sample is exactly halfway between
+# two state messages (either neighbour is valid; the original chose through a CSV round trip).
+source_bag_dir: /home/ynistico-iit.local/dls_ws_home/grandtour_dataset/14_grindelwald_canyon1
+timestamps: bag record time [s]
+topics:
+  imu:
+    bag: 2024-11-04-12-55-59_anymal_imu.bag
+    topic: /anymal/imu
+    msgtype: sensor_msgs/msg/Imu
+    messages: 208133
+    t_first: 1730721365.9337468
+    t_last: 1730721886.2304795
+  state:
+    bag: 2024-11-04-12-55-59_anymal_state.bag
+    topic: /anymal/state_estimator/anymal_state
+    msgtype: anymal_msgs/msg/AnymalState
+    messages: 208233
+    t_first: 1730721366.056478
+    t_last: 1730721886.701509
+  groundtruth:
+    bag: 2024-11-04-12-55-59_cpt7_ie_rt.bag
+    topic: /boxi/inertial_explorer/rt/odometry
+    msgtype: nav_msgs/msg/Odometry
+    messages: 104601
+    t_first: 1730721362.0
+    t_last: 1730721885.0
+  navsatfix:
+    bag: 2024-11-04-12-55-59_cpt7_ie_rt.bag
+    topic: /boxi/inertial_explorer/rt/navsatfix
+    msgtype: sensor_msgs/msg/NavSatFix
+    messages: 104601
+    t_first: 1730721362.0
+    t_last: 1730721885.0
+sensor_data:
+  rows: 208084
+  t_first: 1730721366.0562031
+  t_last: 1730721886.2304795
+  dropped_leading_rows: 49
+  imu_rows_with_state_within_tol: 208078
+  sync: merge_asof nearest, tolerance 2 ms, forward fill
+  contact: anymal_state contact state != 0 (closed or slipping)
+  imu_rate_hz_median: 399.9908449361053
+  max_gap_s: 0.007481575012207031
+  contact_fraction:
+    LF: 0.6571769093250802
+    RF: 0.6735212702562426
+    LH: 0.649463678129986
+    RH: 0.6387612694873225
+groundtruth:
+  rows: 104601
+  rate_hz_median: 199.99542246805265
+  note: odometry of /boxi/inertial_explorer/rt as recorded (CPT7 frame), angular velocity
+    dropped
+groundtruth_vel: groundtruth.csv with (vx, vy, vz) -> (vy, vx, -vz)
