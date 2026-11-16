@@ -279,6 +279,12 @@ It is monitoring-only (no actuation). Architecture, time-stamp semantics, build,
 launch, replay, profiling, tests and the current validation status are described in
 [`docs/ROS2_ONLINE.md`](docs/ROS2_ONLINE.md).
 
+<p align="center">
+  <img src="docs/media/go2_closed_loop_trials.gif" alt="Closed-loop trials on the Unitree Go2" width="100%"/>
+</p>
+<p align="center"><em>Closed-loop trials on the Unitree Go2: each estimator (columns) is the only state feedback of the
+controller, three trials each (rows). Videos sped up 8x.</em></p>
+
 ```
 conda activate state_est_bench
 cd ros2_ws
